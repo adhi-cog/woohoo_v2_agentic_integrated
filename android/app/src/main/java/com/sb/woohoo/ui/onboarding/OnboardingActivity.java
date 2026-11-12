@@ -1,6 +1,5 @@
 package com.sb.woohoo.ui.onboarding;
 
-import static com.sb.woohoo.ui.main.fragments.settings.engineswitch.EngineSwitchFragment.SMARTFLOW_ENGINE;
 import static com.sb.woohoo.utils.others.MethodUtils.setActivityFullScreen;
 
 import android.Manifest;
@@ -35,6 +34,7 @@ import com.sb.woohoo.custom.LoggerWrapper;
 import com.sb.woohoo.custom.NonSwipeableViewPager;
 import com.sb.woohoo.custom.RequestPermissionHandler;
 import com.sb.woohoo.data.prefs.SharedPrefsHelper;
+import com.sb.woohoo.ui.main.agentic.AgenticEngine;
 import com.sb.woohoo.data.prefs.SharedPrefsKey;
 import com.sb.woohoo.databinding.ActivityOnboardingBinding;
 import com.sb.woohoo.ui.base.BaseActivity;
@@ -553,7 +553,23 @@ public class OnboardingActivity
             initializeViews();
             requestPermissions();
             MethodUtils.setActivityFullScreen(OnboardingActivity.this);
-            WooHooApp.getSharedPrefsHelper().put(SharedPrefsKey.PREF_KEY_ENGINE, SMARTFLOW_ENGINE);
+
+            // Seed the engine only when this device has never had one.
+            //
+            // This line used to run on every launch, outside any guard, so a deliberate
+            // engine choice was silently reverted to SmartFlow each time the app started.
+            // An operator who switched a room to the agentic platform in Settings would
+            // find it back on the old engine after the next reboot, with nothing in the UI
+            // to say so and nothing in a log to explain it. A per-device switch that does
+            // not survive a restart is not a switch.
+            //
+            // AgenticEngine.selectedEngine() supplies the default, so a build with a
+            // gateway compiled in starts agentic and one without still falls back to
+            // SmartFlow - which is what the hardcoded constant was there to achieve.
+            SharedPrefsHelper enginePrefs = WooHooApp.getSharedPrefsHelper();
+            if (enginePrefs != null && !enginePrefs.contains(SharedPrefsKey.PREF_KEY_ENGINE)) {
+                enginePrefs.put(SharedPrefsKey.PREF_KEY_ENGINE, AgenticEngine.selectedEngine());
+            }
         }
     }
 }
