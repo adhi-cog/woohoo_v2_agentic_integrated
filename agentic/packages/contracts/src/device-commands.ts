@@ -89,8 +89,6 @@ export const HUB_SKILL_INTENTS = [
   'hub.skills.videos.play.ordinal',
   'hub.skills.videos.controls.play',
   'hub.skills.videos.controls.pause',
-  'hub.skills.videos.controls.next',
-  'hub.skills.videos.controls.previous',
   'hub.skills.videos.controls.back',
   'hub.skills.news.launch',
   'hub.skills.news.search',

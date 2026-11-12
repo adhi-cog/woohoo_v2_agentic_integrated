@@ -221,8 +221,14 @@ describe('the vocabulary matches the Android app', () => {
     const found = new Set<string>();
     // Constants in Categories.java, plus the names MainRepository switches on directly for
     // the screens it opens without going through the intent registry.
+    //
+    // Comments are stripped first. Without that this test reads a commented-out constant as
+    // a live one, which is the one case it exists to catch: the name is in the file, the
+    // agent is told the device can do it, and the device silently drops every command
+    // carrying it. Two video intents were advertised that way.
     for (const src of [categories, repository]) {
-      for (const m of src.matchAll(/"((?:hub|FnB)\.[A-Za-z_.]+)"/g)) found.add(m[1]!);
+      const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+      for (const m of code.matchAll(/"((?:hub|FnB)\.[A-Za-z_.]+)"/g)) found.add(m[1]!);
     }
     return found;
   }
