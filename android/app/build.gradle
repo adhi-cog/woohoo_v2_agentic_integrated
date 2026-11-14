@@ -140,8 +140,8 @@ android {
         // 233, not a larger jump: it is one above the 232 currently on test devices, so this
         // pilot installs over them AND the next official build still supersedes this one.
         // A vanity number like 1240 would quietly strand every device it was installed on.
-        versionCode 235
-        versionName "v2.3.5-agentic-hosted"
+        versionCode 236
+        versionName "v2.3.6-agentic-hosted"
         compileOptions.incremental = false
         vectorDrawables.useSupportLibrary = true
         multiDexEnabled = true
