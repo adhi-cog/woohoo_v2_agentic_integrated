@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Woohoo V2 — agentic voice platform for in-room hospitality",
+  "description": "Woohoo V2 \u2014 agentic voice platform for in-room hospitality",
   "workspaces": [
     "packages/*",
     "services/*",
@@ -19,6 +19,7 @@
     "test:watch": "vitest",
     "eval": "tsx eval/runner/cli.ts",
     "turn": "tsx tools/device-simulator/src/cli.ts",
+    "trace": "node tools/trace-capture/src/cli.mjs",
     "gateway": "tsx services/device-gateway/src/main.ts",
     "edge": "tsx services/edge-gateway/src/main.ts",
     "mock-honeywell": "tsx services/mock-honeywell/src/main.ts",

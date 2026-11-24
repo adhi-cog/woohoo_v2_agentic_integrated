@@ -11,6 +11,18 @@ import type { ToolDefinition } from '@woohoo/contracts';
 export interface LlmToolCall {
   tool: string;
   args: Record<string, unknown>;
+  /**
+   * Gemini's opaque reasoning token for this call, echoed back verbatim with the matching
+   * functionResponse. Thinking-enabled models (everything from 2.5 on, and the `*-latest`
+   * aliases that now point at them) reject the next request with
+   *   400 "Function call is missing a thought_signature in function response"
+   * when it is absent, so every tool-using turn fails and lands in the degraded lane while
+   * turns that need no tool still succeed - which reads like a routing bug, not an API one.
+   *
+   * Opaque by design: never parse it, never synthesise it, and drop the call rather than
+   * send a fabricated one. Absent on providers that do not use it (the mock), hence optional.
+   */
+  thoughtSignature?: string;
 }
 
 export interface LlmRequest {
@@ -87,6 +99,12 @@ const RATES: Record<string, { in: number; cachedIn: number; out: number }> = {
   'gemini-2.5-flash': { in: 0.3 / 1e6, cachedIn: 0.075 / 1e6, out: 2.5 / 1e6 },
   'gemini-2.5-flash-lite': { in: 0.1 / 1e6, cachedIn: 0.025 / 1e6, out: 0.4 / 1e6 },
   'gemini-2.5-pro': { in: 1.25 / 1e6, cachedIn: 0.31 / 1e6, out: 10 / 1e6 },
+  // Floating aliases. They track whatever Google currently ships, so these rates are a
+  // placeholder carried over from 2.5-flash rather than a quote for a specific model.
+  // Without an entry the lookup below falls through to `mock`, and every turn silently
+  // reports a cost of zero - worse than an approximate number, because it looks precise.
+  'gemini-flash-latest': { in: 0.3 / 1e6, cachedIn: 0.075 / 1e6, out: 2.5 / 1e6 },
+  'gemini-flash-lite-latest': { in: 0.1 / 1e6, cachedIn: 0.025 / 1e6, out: 0.4 / 1e6 },
   mock: { in: 0, cachedIn: 0, out: 0 },
 };
 
@@ -206,7 +224,13 @@ export class GeminiProvider implements LlmProvider {
       generationConfig: {
         temperature: req.temperature,
         maxOutputTokens: req.maxOutputTokens,
-        thinkingConfig: { thinkingBudget: req.thinkingBudget },
+        thinkingConfig: {
+          thinkingBudget: req.thinkingBudget,
+          // Only ask for thought summaries when there is a budget to think with: with a
+          // budget of 0 the flag is noise. Thoughts are a diagnostic - they go to the trace
+          // and never to the guest. See the parse loop, which keeps them out of `text`.
+          ...(req.thinkingBudget > 0 ? { includeThoughts: true } : {}),
+        },
       },
     };
 
@@ -224,6 +248,7 @@ export class GeminiProvider implements LlmProvider {
     const parts = json.candidates?.[0]?.content?.parts ?? [];
     const toolCalls: LlmToolCall[] = [];
     let text = '';
+    let thoughts = '';
 
     // Decode via a lookup built from the tools we actually advertised. Reversing the
     // substitution by character was lossy: `climate.set_temperature` went out as
@@ -240,7 +265,14 @@ export class GeminiProvider implements LlmProvider {
           // it as unknown rather than have us guess at what was meant.
           tool: decoded ?? p.functionCall.name,
           args: (p.functionCall.args ?? {}) as Record<string, unknown>,
+          // Sits on the part, beside functionCall — not inside it.
+          ...(p.thoughtSignature ? { thoughtSignature: p.thoughtSignature } : {}),
         });
+      } else if (p.thought) {
+        // Checked BEFORE the plain-text branch on purpose. A thought part carries `text` as
+        // well, so falling through would concatenate the model's private reasoning into the
+        // reply - which is read aloud to the guest. Thoughts belong in the trace only.
+        thoughts += p.text ?? '';
       } else if (p.text) {
         text += p.text;
       }
@@ -250,6 +282,7 @@ export class GeminiProvider implements LlmProvider {
     return {
       toolCalls,
       text: text.trim() || undefined,
+      reasoningSummary: thoughts.trim() || undefined,
       usage: {
         tokensIn: usage?.promptTokenCount ?? 0,
         tokensCached: usage?.cachedContentTokenCount ?? 0,
@@ -275,6 +308,8 @@ function buildContents(req: LlmRequest): unknown[] {
       role: 'model',
       parts: round.calls.map((c) => ({
         functionCall: { name: wireName(c.tool), args: c.args },
+        // Replayed verbatim: the model validates this against its own reasoning for the call.
+        ...(c.thoughtSignature ? { thoughtSignature: c.thoughtSignature } : {}),
       })),
     });
     contents.push({
@@ -306,7 +341,14 @@ const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
 
 interface GeminiResponseShape {
   candidates?: Array<{
-    content?: { parts?: Array<{ text?: string; functionCall?: { name: string; args?: unknown } }> };
+    content?: {
+      parts?: Array<{
+        text?: string;
+        functionCall?: { name: string; args?: unknown };
+        thoughtSignature?: string;
+        thought?: boolean;
+      }>;
+    };
   }>;
   usageMetadata?: {
     promptTokenCount?: number;
@@ -345,29 +387,54 @@ function zodLikeToJsonSchema(t: ToolDefinition): Record<string, unknown> {
 function describeZodField(field: unknown): { schema: Record<string, unknown>; isRequired: boolean } {
   let node = field as { _def?: Record<string, unknown> };
   let isRequired = true;
+
+  // The field's own description, captured while unwrapping rather than after.
+  // `.describe()` clones the schema and sets the description on the OUTERMOST node, so in
+  // `z.record(...).default({}).describe('...')` it sits on the describe wrapper. Reading it
+  // only after unwrapping to the base type loses it every time - which is what happened to
+  // every description in the catalogue: the model was shown bare types and no guidance on
+  // what to put in them.
+  let description: string | undefined;
+
   // Unwrap optional/default/nullable wrappers to reach the base type.
   for (let i = 0; i < 5; i++) {
+    description ??= node?._def?.description as string | undefined;
     const name = node?._def?.typeName as string | undefined;
     if (name === 'ZodOptional' || name === 'ZodDefault' || name === 'ZodNullable') {
       isRequired = false;
       node = node._def!.innerType as { _def?: Record<string, unknown> };
     } else break;
   }
+  description ??= node?._def?.description as string | undefined;
+
+  const withDescription = (schema: Record<string, unknown>) => ({
+    schema: description ? { ...schema, description } : schema,
+    isRequired,
+  });
+
   const typeName = node?._def?.typeName as string | undefined;
   switch (typeName) {
     case 'ZodString':
-      return { schema: { type: 'string' }, isRequired };
+      return withDescription({ type: 'string' });
     case 'ZodNumber':
-      return { schema: { type: 'number' }, isRequired };
+      return withDescription({ type: 'number' });
     case 'ZodBoolean':
-      return { schema: { type: 'boolean' }, isRequired };
+      return withDescription({ type: 'boolean' });
     case 'ZodEnum':
-      return { schema: { type: 'string', enum: node._def!.values as string[] }, isRequired };
+      return withDescription({ type: 'string', enum: node._def!.values as string[] });
     case 'ZodArray':
-      return { schema: { type: 'array', items: { type: 'object' } }, isRequired };
+      return withDescription({ type: 'array', items: { type: 'object' } });
     case 'ZodObject':
-      return { schema: { type: 'object' }, isRequired };
+      return withDescription({ type: 'object' });
+    // A free-form key/value bag - the hub's slot vocabulary. Without this case it fell to the
+    // `default` below and was advertised to the model as a STRING, so the model could not
+    // pass `{ time: '07:00' }` at all. Zod's `.default({})` then turned the nothing it sent
+    // into `{}`, and the hub was handed an alarm with no time while the guest was told
+    // "I have set an alarm for 7:00 AM". No `additionalProperties: false`: the point of a
+    // record is that the keys are open.
+    case 'ZodRecord':
+      return withDescription({ type: 'object' });
     default:
-      return { schema: { type: 'string' }, isRequired };
+      return withDescription({ type: 'string' });
   }
 }

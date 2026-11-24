@@ -230,10 +230,25 @@ export class PolicyDecisionPoint {
       }
     }
 
-    const minuteAgo = now - 60_000;
-    const actuationsThisMinute = inputs.recentActuations.filter((a) => a.at >= minuteAgo).length;
-    if (actuationsThisMinute >= 6) {
-      return deny('R9.actuation_burst', tier, 'Too many room changes in the last minute.');
+    // Scoped to tools that actually drive room hardware.
+    //
+    // `recentActuations` is already recorded with that scope - the orchestrator excludes hub
+    // tools, because changing the hub's own speaker volume costs the head end nothing. This
+    // check has to be scoped the same way or the two halves disagree, and the guest pays for
+    // the disagreement: after six light changes a guest was refused `fnb.get_menu` - a T0
+    // read - and `service.create_request` for towels. Neither touches a controller. The budget
+    // exists to stop rapid physical cycling of hotel hardware and to spare the vendor head
+    // end; refusing a menu lookup spares nothing and makes the room look broken.
+    //
+    // `requiresCapability` is the honest test: only a tool that drives a room device declares
+    // one, so the rule follows the tool catalogue instead of a hand-maintained name list that
+    // goes stale the first time someone adds a tool.
+    if (getTool(p.tool)?.meta.requiresCapability) {
+      const minuteAgo = now - 60_000;
+      const actuationsThisMinute = inputs.recentActuations.filter((a) => a.at >= minuteAgo).length;
+      if (actuationsThisMinute >= 6) {
+        return deny('R9.actuation_burst', tier, 'Too many room changes in the last minute.');
+      }
     }
 
     return undefined;

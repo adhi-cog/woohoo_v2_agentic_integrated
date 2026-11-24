@@ -226,6 +226,36 @@ describe('PDP — duplicates and rate limits', () => {
     expect(v.ruleId).toBe('R9.actuation_burst');
   });
 
+  /**
+   * The burst budget protects room hardware and the vendor head end. It is recorded that way -
+   * the orchestrator keeps hub tools out of `recentActuations` - but the check used to apply
+   * to every proposal, so six light changes also cost the guest the menu and the towels.
+   */
+  it('does not let a room-actuation burst block tools that touch no hardware', () => {
+    const now = 1_800_000_000_000;
+    const recent = Array.from({ length: 12 }, (_, i) => ({ tool: 'lighting.set', at: now - i * 1000 }));
+    const pdp = new PolicyDecisionPoint(fixedClock(now));
+
+    // A read-only menu lookup drives nothing in the room.
+    const menu = pdp.decide({ tool: 'fnb.get_menu', args: {} }, makeInputs({ recentActuations: recent }));
+    expect(menu.ruleId).not.toBe('R9.actuation_burst');
+
+    // Nor does asking a human for towels.
+    const towels = pdp.decide(
+      { tool: 'service.create_request', args: { category: 'housekeeping', note: 'towels' } },
+      makeInputs({ recentActuations: recent }),
+    );
+    expect(towels.ruleId).not.toBe('R9.actuation_burst');
+
+    // The rule still bites on the thing it is actually for.
+    const light = pdp.decide(
+      { tool: 'lighting.set', args: { zone: 'bedroom', on: true } },
+      makeInputs({ recentActuations: recent }),
+    );
+    expect(light.kind).toBe('DENY');
+    expect(light.ruleId).toBe('R9.actuation_burst');
+  });
+
   it('caps turns per device per hour', () => {
     const v = new PolicyDecisionPoint().decide(
       { tool: 'room.get_state', args: {} },

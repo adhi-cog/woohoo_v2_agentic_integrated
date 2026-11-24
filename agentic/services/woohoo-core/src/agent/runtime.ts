@@ -23,6 +23,20 @@ import type { TurnRecorder } from '../modules/audit.js';
  * leaves evidence of what was authorised (§7).
  */
 
+/**
+ * Extended reasoning is a latency disaster on a voice path, so the default is none (§25).
+ *
+ * WOOHOO_THINKING_BUDGET raises it for a diagnostic run: a trace showing the model's own
+ * reasoning is worth a slower turn while investigating, and worth nothing to a guest waiting
+ * for a light to come on. Unset - and, because compose substitutes unset variables as empty
+ * strings, blank - leaves the voice path exactly as it was.
+ */
+export function thinkingBudget(): number {
+  const raw = process.env.WOOHOO_THINKING_BUDGET;
+  const n = Number(raw);
+  return raw && Number.isFinite(n) && n > 0 ? Math.min(n, 2048) : LOOP_LIMITS.thinkingBudget;
+}
+
 export const LOOP_LIMITS = {
   maxRounds: 3,
   maxToolCalls: 6,
@@ -106,7 +120,7 @@ export class AgentRuntime {
           tools: input.tools,
           rounds,
           maxOutputTokens: LOOP_LIMITS.maxOutputTokens,
-          thinkingBudget: LOOP_LIMITS.thinkingBudget,
+          thinkingBudget: thinkingBudget(),
           temperature: 0.2,
         });
       } catch (err) {

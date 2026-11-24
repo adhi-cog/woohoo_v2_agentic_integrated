@@ -9,7 +9,7 @@ import {
   type CapabilityManifest,
   type Scope,
 } from '@woohoo/contracts';
-import { DeviceCommandError, DeviceCommandService } from './device-commands.js';
+import { DeviceCommandError, DeviceCommandService, normaliseSlots } from './device-commands.js';
 import { buildApp } from '../app.js';
 
 /**
@@ -294,5 +294,74 @@ describe('the room actuation budget counts room work only', () => {
       light.calls.some((c) => c.verdict.kind === 'ALLOW'),
       'volume adjustments must not have exhausted the room budget',
     ).toBe(true);
+  });
+});
+
+/**
+ * Slot formatting, which the model writes itself and varies between identical turns.
+ *
+ * Found by running the same utterance repeatedly against a live gateway: "set an alarm for
+ * 7 am" produced {"time":"07:00"} four times and {"time":"07:00:00"} once. The intent was
+ * validated, the slot was not, and the odd one out reaches the hub in a shape its alarm skill
+ * does not parse - with no error anywhere, because the command itself is well formed. The
+ * guest is told the alarm is set and then oversleeps.
+ */
+describe('slot normalisation', () => {
+  it('strips the seconds the model sometimes adds to a time', () => {
+    expect(normaliseSlots({ time: '07:00:00' })).toEqual({ time: '07:00' });
+  });
+
+  it('pads a single-digit hour', () => {
+    expect(normaliseSlots({ time: '7:00' })).toEqual({ time: '07:00' });
+    expect(normaliseSlots({ time: '7:05:00' })).toEqual({ time: '07:05' });
+  });
+
+  it('leaves an already-canonical time untouched', () => {
+    const slots = { time: '07:00' };
+    expect(normaliseSlots(slots)).toBe(slots);
+  });
+
+  it('covers every slot key that carries a time of day', () => {
+    expect(normaliseSlots({ at: '9:30:00' })).toEqual({ at: '09:30' });
+    expect(normaliseSlots({ alarmTime: '6:15:00' })).toEqual({ alarmTime: '06:15' });
+    expect(normaliseSlots({ reminderTime: '18:00:00' })).toEqual({ reminderTime: '18:00' });
+  });
+
+  it('preserves 24-hour times rather than wrapping them', () => {
+    expect(normaliseSlots({ time: '23:59:00' })).toEqual({ time: '23:59' });
+    expect(normaliseSlots({ time: '00:00:00' })).toEqual({ time: '00:00' });
+  });
+
+  /**
+   * The normaliser must not become a filter. A slot it does not recognise is the model
+   * expressing something this code has not been taught about, and dropping it would lose a
+   * detail the guest asked for - a reminder title, a duration - while still confirming it.
+   */
+  it('passes through slots it does not recognise, unchanged', () => {
+    const slots = { duration: '10m', title: 'call reception', repeat: 'weekdays' };
+    expect(normaliseSlots(slots)).toBe(slots);
+  });
+
+  it('leaves a time it cannot parse alone rather than guessing', () => {
+    for (const odd of ['quarter past seven', '7am', '25:00', '07:99', '', '7']) {
+      expect(normaliseSlots({ time: odd })).toEqual({ time: odd });
+    }
+  });
+
+  it('ignores non-string values in a time slot', () => {
+    const slots = { time: 700 };
+    expect(normaliseSlots(slots)).toBe(slots);
+  });
+
+  it('normalises on the way out of issue(), where the hub actually reads it', () => {
+    const svc = new DeviceCommandService();
+    const command = svc.issue({
+      scope: { tenantId: 't', propertyId: 'p', roomId: 'r_412', deviceId: 'd_412a' } as Scope,
+      turnId: 'turn_slot_1',
+      tool: 'hub.reminders',
+      intent: 'hub.skills.alarms.add',
+      slots: { time: '07:00:00' },
+    });
+    expect(command.slots).toEqual({ time: '07:00' });
   });
 });

@@ -46,6 +46,10 @@ services:
       GEMINI_MODEL: "${GEMINI_MODEL:-}"
       GEMINI_TIMEOUT: "${GEMINI_TIMEOUT:-}"
       WOOHOO_LLM_MODEL: "${WOOHOO_LLM_MODEL:-}"
+      # Diagnostics only. Unset (the default) means no extended reasoning, which is what
+      # the voice path wants - thinking costs latency a guest pays for. Set it to a token
+      # budget to have the model's own reasoning recorded in the trace for a debugging run.
+      WOOHOO_THINKING_BUDGET: "${WOOHOO_THINKING_BUDGET:-}"
     ports:
       - "127.0.0.1:8080:8443"
     depends_on:

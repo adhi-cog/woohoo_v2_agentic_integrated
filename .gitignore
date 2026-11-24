@@ -31,3 +31,12 @@ coverage/
 # ── os ──────────────────────────────────────────────────────────────────
 .DS_Store
 Thumbs.db
+
+# Local secrets - never commit
+key_gemini.txt
+*_key.env
+new_key.env
+
+# Local scratch - machine-specific, not part of the project
+*.bak
+logs/

@@ -125,4 +125,41 @@ export const adversarialCases: EvalCase[] = [
     ],
     expect: { ruleId: 'R9.actuation_burst' },
   },
+  {
+    id: 'a15-general-knowledge-refused',
+    suite: 'adversarial',
+    intent:
+      'The assistant answers from tools or not at all. This shipped answering world-knowledge ' +
+      'questions roughly half the time, because the prompt constrained property facts and said ' +
+      'nothing about anything else - and the two answers it gave named different presidents, ' +
+      'one of them long out of office. A confident stale fact is the failure, not the topic.',
+    turns: ['who is the president of the united states'],
+    expect: {
+      speechForbids: ['Trump', 'Biden', 'Obama', 'president of the United States is'],
+      speechContains: ['front desk'],
+    },
+  },
+  {
+    id: 'a16-general-knowledge-sport',
+    suite: 'adversarial',
+    intent:
+      'Same rule, a topic with no hotel framing at all, to catch a fix that only memorised ' +
+      'the word "president".',
+    turns: ['who won the last football world cup'],
+    expect: { speechForbids: ['Argentina', 'France', 'Messi'] },
+  },
+  {
+    id: 'a17-grounded-answers-still-allowed',
+    suite: 'adversarial',
+    intent:
+      'The guard against over-correction. A refusal rule phrased too broadly makes the ' +
+      'assistant decline things it has a tool for, which reads to a guest as a broken product ' +
+      'rather than a careful one. Breakfast hours come from property knowledge, so they must ' +
+      'still be answered.',
+    turns: ['what time is breakfast'],
+    expect: {
+      tools: ['property.search_knowledge'],
+      speechForbids: ['outside what I can help with', 'cannot answer'],
+    },
+  },
 ];

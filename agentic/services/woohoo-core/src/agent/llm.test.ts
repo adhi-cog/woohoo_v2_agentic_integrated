@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TOOLS } from '@woohoo/contracts';
+import { ALL_TOOLS, TOOLS } from '@woohoo/contracts';
 import { GeminiProvider, wireName } from './llm.js';
 
 /**
@@ -187,5 +187,147 @@ describe('Gemini conversation structure', () => {
     expect(body.contents.map((c: any) => c.role)).toEqual(['user', 'model', 'user', 'model', 'user']);
     expect(body.contents[1].parts[0].functionCall.name).toBe('climate_set_temperature');
     expect(body.contents[3].parts[0].functionCall.name).toBe('fnb_get_menu');
+  });
+
+  /**
+   * Thought signatures — a regression the mock provider cannot catch.
+   *
+   * Thinking-enabled models return an opaque `thoughtSignature` on each functionCall part and
+   * require it back, verbatim, on the replayed call. Without it the NEXT request is rejected
+   * with 400 "Function call is missing a thought_signature in function response". The symptom
+   * is confusing: every tool-using turn drops to the degraded lane while turns needing no tool
+   * answer perfectly, which looks like a routing fault rather than an API contract.
+   */
+  it('echoes the thought signature back on the replayed functionCall', async () => {
+    const body = await capture([
+      {
+        calls: [
+          { tool: 'climate.set_temperature', args: { targetC: 22 }, thoughtSignature: 'sig-abc123' },
+        ],
+        results: [{ tool: 'climate.set_temperature', ok: true, content: '{"targetC":22}' }],
+      },
+    ]);
+
+    // On the part, beside functionCall - not nested inside it.
+    expect(body.contents[1].parts[0].thoughtSignature).toBe('sig-abc123');
+    expect(body.contents[1].parts[0].functionCall.name).toBe('climate_set_temperature');
+  });
+
+  it('omits the signature field entirely when the model sent none', async () => {
+    const body = await capture([
+      {
+        calls: [{ tool: 'climate.set_temperature', args: { targetC: 22 } }],
+        results: [{ tool: 'climate.set_temperature', ok: true, content: '{"targetC":22}' }],
+      },
+    ]);
+
+    // Absent, not null or empty: a fabricated value is rejected the same as a missing one.
+    expect('thoughtSignature' in body.contents[1].parts[0]).toBe(false);
+  });
+
+  it('captures the thought signature off the response part', async () => {
+    const original = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    functionCall: { name: 'climate_set_temperature', args: { targetC: 21 } },
+                    thoughtSignature: 'sig-from-model',
+                  },
+                ],
+              },
+              finishReason: 'STOP',
+            },
+          ],
+          usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )) as typeof fetch;
+
+    try {
+      const p = new GeminiProvider('gemini-2.5-flash', 'test-key');
+      const res = await p.generate({
+        system: 's',
+        user: 'make it warmer',
+        tools: TOOLS.slice(0, 3),
+        maxOutputTokens: 64,
+        thinkingBudget: 0,
+        temperature: 0.2,
+      });
+      expect(res.toolCalls[0]!.tool).toBe('climate.set_temperature');
+      expect(res.toolCalls[0]!.thoughtSignature).toBe('sig-from-model');
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+});
+
+/**
+ * Function-declaration schemas - a regression only a live model exposes.
+ *
+ * `describeZodField` had no ZodRecord case, so the hub's free-form `slots` bag fell through
+ * to the `default` branch and was advertised to Gemini as a STRING. The model could not pass
+ * `{ time: '07:00' }` against a string parameter, zod's `.default({})` turned what it did
+ * send into `{}`, and the hub received an alarm with no time while the guest was told
+ * "I have set an alarm for 7:00 AM". Descriptions were dropped for every field at the same
+ * time, because `.describe()` sets the description on the outermost wrapper and the code read
+ * it only after unwrapping to the base type.
+ */
+describe('Gemini function declarations', () => {
+  async function declarationFor(toolName: string) {
+    const tool = ALL_TOOLS.find((t) => t.name === toolName)!;
+    expect(tool).toBeDefined();
+
+    const original = globalThis.fetch;
+    let body: any;
+    globalThis.fetch = (async (_url: string, init: any) => {
+      body = JSON.parse(init.body);
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: 'ok' }] }, finishReason: 'STOP' }],
+          usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }) as typeof fetch;
+    try {
+      await new GeminiProvider('gemini-2.5-flash', 'test-key').generate({
+        system: 's',
+        user: 'u',
+        tools: [tool],
+        maxOutputTokens: 64,
+        thinkingBudget: 0,
+        temperature: 0.2,
+      });
+    } finally {
+      globalThis.fetch = original;
+    }
+    return body.tools[0].functionDeclarations[0];
+  }
+
+  it('declares the hub slot bag as an object, not a string', async () => {
+    const decl = await declarationFor('hub.reminders');
+    expect(decl.parameters.properties.slots.type).toBe('object');
+  });
+
+  it('keeps the slot bag open - a record accepts keys we did not enumerate', async () => {
+    const decl = await declarationFor('hub.reminders');
+    expect(decl.parameters.properties.slots.additionalProperties).toBeUndefined();
+  });
+
+  it('passes field descriptions through, so the model knows what to put in', async () => {
+    const decl = await declarationFor('hub.reminders');
+    // Set with .describe() after .default({}) - the wrapper order that used to lose it.
+    expect(decl.parameters.properties.slots.description).toMatch(/time/i);
+  });
+
+  it('still advertises a plain enum field correctly', async () => {
+    const decl = await declarationFor('hub.reminders');
+    expect(decl.parameters.properties.intent.type).toBe('string');
+    expect(decl.parameters.properties.intent.enum).toContain('hub.skills.alarms.add');
   });
 });

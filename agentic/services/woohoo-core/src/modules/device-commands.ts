@@ -37,6 +37,55 @@ export interface IssuedCommand {
   ack?: DeviceCommandAck & { receivedAt: number };
 }
 
+/**
+ * A clock time the hub will accept: HH:mm, 24-hour, zero padded.
+ *
+ * The model writes slot values itself, and its formatting drifts between otherwise identical
+ * turns - "set an alarm for 7 am" produced "07:00" four times in five and "07:00:00" on the
+ * fifth. Intent was already validated against a closed vocabulary here; slots were passed
+ * through untouched, so that fifth alarm reached the hub in a shape its alarm skill does not
+ * parse. Nothing reports an error on that path: the command is accepted, the guest hears
+ * "I've set an alarm for 7:00 AM", and the alarm never goes off.
+ *
+ * Normalising rather than rejecting is deliberate. The model's intent is unambiguous in every
+ * one of these forms; only its formatting varies, and refusing the turn would turn a cosmetic
+ * drift into a failed request the guest has to repeat.
+ */
+const CLOCK_TIME = /^(\d{1,2}):([0-5]\d)(?::[0-5]\d)?$/;
+
+/** Slot keys carrying a time of day, across alarms, reminders and the timer vocabulary. */
+const TIME_OF_DAY_SLOTS = new Set(['time', 'at', 'alarmTime', 'reminderTime']);
+
+function normaliseTimeOfDay(value: string): string | null {
+  const m = CLOCK_TIME.exec(value.trim());
+  if (!m) return null;
+  const hour = Number(m[1]);
+  if (hour > 23) return null;
+  return String(hour).padStart(2, '0') + ':' + m[2];
+}
+
+/**
+ * Canonicalise the slot shapes the device vocabulary defines. Anything unrecognised is left
+ * exactly as the model wrote it: this is a normaliser for known shapes, not a filter, and
+ * silently dropping a slot it did not understand would be worse than passing it on.
+ */
+export function normaliseSlots(slots: Record<string, unknown>): Record<string, unknown> {
+  let changed = false;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(slots)) {
+    if (TIME_OF_DAY_SLOTS.has(key) && typeof value === 'string') {
+      const canonical = normaliseTimeOfDay(value);
+      if (canonical !== null && canonical !== value) {
+        out[key] = canonical;
+        changed = true;
+        continue;
+      }
+    }
+    out[key] = value;
+  }
+  return changed ? out : slots;
+}
+
 export class DeviceCommandError extends Error {
   constructor(
     message: string,
@@ -91,7 +140,7 @@ export class DeviceCommandService {
       // Derived, not random: a retried turn mints the same id and the hub can deduplicate.
       commandId: 'dc_' + args.turnId + '_' + seq,
       intent: args.intent,
-      slots: args.slots ?? {},
+      slots: normaliseSlots(args.slots ?? {}),
       ...(args.speech ? { speech: args.speech } : {}),
       expiresAt: new Date(this.now() + ttl).toISOString(),
     };

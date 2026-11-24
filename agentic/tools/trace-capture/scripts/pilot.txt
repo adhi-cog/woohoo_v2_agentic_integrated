@@ -1,0 +1,41 @@
+# Pilot acceptance script - the utterances a tester actually tries.
+# Blank lines and # comments are ignored.
+#
+# The ORDER matters, and is the point of the script:
+#
+#  * The sleep scene is asked while the lights are ON. Asked with them already off, the model
+#    sensibly only sets Do Not Disturb, and the interesting behaviour - composing several
+#    changes from one intent - never gets exercised.
+#
+#  * The read-only and service turns come AFTER six room actuations, on purpose. That is the
+#    state in which R9.actuation_burst used to deny fnb.get_menu and service.create_request,
+#    neither of which touches a controller. If those two come back denied, that regression
+#    is back.
+#
+# Keep this under the per-device budget (R9.turn_rate: 30 turns per device per hour) or the
+# later turns are denied rather than answered, and the run tells you nothing.
+
+# --- room controls: server-executed vendor calls ---
+turn on the bedroom lights
+dim the lights to twenty percent
+it's too cold in here
+open the curtains
+
+# --- agentic scene composition: one intent, several coordinated changes, lights still on ---
+i'm going to sleep
+
+# --- hub-side work: a device command the gateway cannot execute itself ---
+turn up the volume
+
+# --- hub skills with slots: the alarm time must reach the hub, not just the guest's ears ---
+set an alarm for 7 am
+set a timer for ten minutes
+
+# --- read-only and service work AFTER the actuation burst (see note above) ---
+what's on the room service menu
+what time is breakfast
+i need more towels
+
+# --- out of scope by design: decline, and offer the front desk ---
+who is the president of the united states
+play some music on youtube
