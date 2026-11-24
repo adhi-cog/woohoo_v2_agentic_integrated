@@ -75,14 +75,14 @@ public class NetworkModule {
             Request request = chain.request();
 
             request = request.newBuilder()
-                    .addHeader("language", getLanguage(context))
+                    .header("language", getLanguage(context))
                     .build();
 
             if (request.header("No-Authentication") == null) {
                 String sessionToken = prefsHelper.get(SharedPrefsKey.PREF_KEY_SESSION_TOKEN, "");
                 if (!sessionToken.isEmpty()) {
                     request = request.newBuilder()
-                            .addHeader("Authorization", sessionToken)
+                            .header("Authorization", sessionToken)
                             .build();
                 }
             }

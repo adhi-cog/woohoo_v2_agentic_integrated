@@ -36,6 +36,7 @@ import com.sb.woohoo.custom.RequestPermissionHandler;
 import com.sb.woohoo.data.prefs.SharedPrefsHelper;
 import com.sb.woohoo.ui.main.agentic.AgenticEngine;
 import com.sb.woohoo.data.prefs.SharedPrefsKey;
+import com.sb.woohoo.di.SessionExpiryNotifier;
 import com.sb.woohoo.databinding.ActivityOnboardingBinding;
 import com.sb.woohoo.ui.base.BaseActivity;
 import com.sb.woohoo.ui.enrollment.EnrollmentActivity;
@@ -355,6 +356,18 @@ public class OnboardingActivity
      * Checks the conditions to immediately open other Activity.
      */
     private void checkConditions() {
+        // A stored email used to be enough to decide the user was signed in. It is not: the email
+        // outlives the session, so when MainActivity sent an expired user here to sign in, this
+        // sent them straight back, and the two bounced between a sign-in screen nobody could use
+        // and a sync error nobody could clear.
+        //
+        // Two signals of a dead session, for the two timescales. The latch covers this run; the
+        // missing session token - cleared when the server refused to renew it - covers every
+        // later launch, after the latch is gone with the process.
+        if (SessionExpiryNotifier.isExpired()
+                || WooHooApp.getSharedPrefsHelper().get(SharedPrefsKey.PREF_KEY_SESSION_TOKEN, "").isEmpty()) {
+            return;
+        }
         if (!WooHooApp.getSharedPrefsHelper().get(SharedPrefsKey.PREF_KEY_EMAIL, "").isEmpty()) {
             openMainActivity(false);
 
@@ -532,6 +545,10 @@ public class OnboardingActivity
                         helper.put(SharedPrefsKey.PREF_KEY_REFRESH_TOKEN, items[3]);
                         helper.put(SharedPrefsKey.PREF_KEY_USER_ID, items[9]);
                         helper.put(SharedPrefsKey.PREF_USER_ID_TYPE, items[0]);
+
+                        // Credentials restored from the handover file count as fresh, so the
+                        // expiry latch has to come off here too, not only after a typed sign-in.
+                        SessionExpiryNotifier.reset();
 
                         dbHandler.deleteFileIfthere();
 

@@ -9,6 +9,7 @@ import com.sb.woohoo.analytics.UserProperty;
 import com.sb.woohoo.data.network.WooHooApiCall;
 import com.sb.woohoo.data.prefs.SharedPrefsHelper;
 import com.sb.woohoo.data.prefs.SharedPrefsKey;
+import com.sb.woohoo.di.SessionExpiryNotifier;
 import com.sb.woohoo.ui.base.BaseRepository;
 
 import javax.inject.Inject;
@@ -115,6 +116,11 @@ public class LoginRepository
             helper.put(SharedPrefsKey.PREF_USER_ID_TYPE, dataModel.getUserIdType());
             helper.put(SharedPrefsKey.PREF_DOMAIN_ID, dataModel.getDomainId());
             helper.put(SharedPrefsKey.PREF_INFRA_SYS_URL, dataModel.getInfrasysUrl());
+
+            // Fresh credentials, so lift the latch that stopped TokenAuthenticator retrying and
+            // kept the sign-in prompt on screen. Without this the app would still believe the
+            // session was dead until the process restarted.
+            SessionExpiryNotifier.reset();
 
             FirebaseCrashlytics.getInstance().setCustomKey(UserProperty.DOMAIN_ID, dataModel.getDomainId());
             //TODO - update analytics FirebaseAnalytics.getInstance(this).setUserProperty(UserProperty.DOMAIN_ID, dataModel.getDomainId());

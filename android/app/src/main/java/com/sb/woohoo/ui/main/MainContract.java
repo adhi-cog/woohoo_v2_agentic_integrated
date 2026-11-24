@@ -41,6 +41,13 @@ public interface MainContract {
 
         void onServerError(String msg);
 
+        /**
+         * The session is gone and cannot be renewed, so no retry will help - only a sign-in.
+         * Separate from {@link #onServerError(String)} because the right response is different:
+         * stop retrying, and send the user somewhere that can actually fix it.
+         */
+        void onAuthenticationExpired(String reason);
+
         void onBackPressed();
 
         void changeHintBarState(int hintText, int backgroundColour, int visibility);

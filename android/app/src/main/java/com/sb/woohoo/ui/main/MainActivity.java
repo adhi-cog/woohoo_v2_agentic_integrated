@@ -109,6 +109,7 @@ import com.sb.woohoo.custom.CustomDialogAlert;
 import com.sb.woohoo.custom.CustomDialogBoxWithSubTitle;
 import com.sb.woohoo.custom.LoggerWrapper;
 import com.sb.woohoo.custom.WoohooExceptionHandler;
+import com.sb.woohoo.di.SessionExpiryNotifier;
 import com.sb.woohoo.data.prefs.SharedPrefsHelper;
 import com.sb.woohoo.data.prefs.SharedPrefsKey;
 import com.sb.woohoo.databinding.ActivityHomeBinding;
@@ -224,7 +225,7 @@ import io.reactivex.rxjava3.schedulers.Schedulers;
 
 public class MainActivity extends BaseActivity implements MainContract.Views,
         UpdateService.UpdateListener, InstallCallback, SecondDisplayStateListener,
-        IntroVideoPlayerDialog.DialogCallback {
+        IntroVideoPlayerDialog.DialogCallback, SessionExpiryNotifier.Listener {
 
     private static final String TAG = MainActivity.class.getSimpleName();
 
@@ -233,9 +234,14 @@ public class MainActivity extends BaseActivity implements MainContract.Views,
     private final static int NO_INTERNET = 101;
     private final static int SERVER_ERROR = 102;
     private final static int UNKNOWN_ERROR = 103;
+    /**
+     * Credentials rejected and not renewable. Kept apart from SERVER_ERROR because the two need
+     * opposite handling: a server error is worth retrying on a timer, an expired session is not -
+     * it needs a person to sign in, and retrying only hides that behind a spinner.
+     */
+    private final static int AUTH_ERROR = 104;
     private final static int BLUETOOTH_CODE = 1234;
     private static final int MIC_PERMISSION_REQUEST_CODE = 9001;
-    private static int connectionRetry = 0;
 
     private final Boolean ENABLE_PERIODIC_RESTART = false;
     private final String ALERT_ORDER = "order";
@@ -356,6 +362,10 @@ public class MainActivity extends BaseActivity implements MainContract.Views,
         }
 
         mainPresenter = mainPresenterObject;
+
+        // Attaching replays an expiry that already happened, which is the usual case: sessions
+        // die while the room display sits idle with nothing listening.
+        SessionExpiryNotifier.setListener(this);
 
         animationComplete();
 
@@ -793,13 +803,16 @@ R.color.purple_theme_tile_color_tertiary), PorterDuff.Mode.SRC_IN);
                     dialogBackground.setEnabled(false);
                     settingUpLayout.setVisibility(VISIBLE);
                     errorLayout.setVisibility(GONE);
-                    if (connectionRetry > 2) {
-                        mainPresenter.switchFragmentOnError(WifiFragment.newInstance(WifiFragment.ERROR_LOADING));
-                        changeHintBarState(HINT_RESET, HINT_NO_CHANGE, GONE);
-                        dialog.dismiss();
-                    } else {
-                        connectServer();
-                    }
+                    connectServer();
+                    break;
+                case AUTH_ERROR:
+                    // Only a sign-in fixes this, so go straight there rather than via the Wi-Fi
+                    // screen, which would have the user re-enter a network password to solve an
+                    // authentication problem.
+                    dialogBackground.setClickable(false);
+                    dialogBackground.setEnabled(false);
+                    dialog.dismiss();
+                    openOnBoardingActivity();
                     break;
                 case NO_INTERNET:
                 case WIFI_NOT_CONNECTED:
@@ -858,6 +871,8 @@ R.color.purple_theme_tile_color_tertiary), PorterDuff.Mode.SRC_IN);
 
     @Override
     protected void onDestroy() {
+        SessionExpiryNotifier.clearListener(this);
+        retryHandler.removeCallbacksAndMessages(null);
         super.onDestroy();
         sipCompositeDisposable.dispose();
         Log.i("SocketHelper", "setupSuccessful:" + setupSuccessful);
@@ -1273,7 +1288,28 @@ R.color.purple_theme_tile_color_tertiary), PorterDuff.Mode.SRC_IN);
 
     @Override
     public void onServerError(String msg) {
+        // Logged rather than shown: it is server wording, not guest wording. It used to be
+        // dropped on the floor here, which is why a sync failure left no trace of its cause
+        // anywhere in the app or its logs.
+        LoggerWrapper.i(TAG, "server error while syncing : " + msg);
         showErrorMessage(SERVER_ERROR);
+    }
+
+    @Override
+    public void onAuthenticationExpired(String reason) {
+        LoggerWrapper.i(TAG, "authentication expired while syncing : " + reason);
+        showErrorMessage(AUTH_ERROR);
+    }
+
+    /**
+     * Arrives from the network layer via {@link SessionExpiryNotifier}, already on the main
+     * thread. This is the path that fires when any call in the app, not just the hub sync, finds
+     * the session unrecoverable.
+     */
+    @Override
+    public void onSessionExpired(String reason) {
+        LoggerWrapper.i(TAG, "session expired : " + reason);
+        showErrorMessage(AUTH_ERROR);
     }
 
     /******************************************** Listeners
@@ -1583,24 +1619,31 @@ R.color.purple_theme_tile_color_tertiary), PorterDuff.Mode.SRC_IN);
         dialogBackground.setEnabled(true);
         LoggerWrapper.i(TAG, "Sync error status " + errorStatus);
 
-        if (retryCount < 5) {
+        // An expired session does not heal on its own, so the timer is worse than useless for it:
+        // it re-runs a doomed sync every five seconds and keeps flipping the screen back to a
+        // spinner while the user is still reading the message that tells them to sign in.
+        if (errorStatus == AUTH_ERROR) {
+            retryHandler.removeCallbacksAndMessages(null);
+            retryCount = 0;
+        } else if (retryCount < 5) {
             retryCount++;
-            retryHandler.postDelayed(() -> {
-                connectServer();
-            }, 5000);
+            retryHandler.postDelayed(this::connectServer, 5000);
         } else {
             retryCount = 0;
         }
 
         switch (errorStatus) {
+            case AUTH_ERROR:
+                errorMessage.setText(getString(R.string.session_expired));
+                errorAction.setText(getString(R.string.tap_to_sign_in));
+                break;
             case SERVER_ERROR:
                 errorMessage.setText(String.format(getString(R.string.server_sync_error),
                  errorStatus));
-                if (connectionRetry > 2) {
-                    errorAction.setText(getString(R.string.tap_to_connect_wifi));
-                    connectionRetry = 0;
-                }
-                connectionRetry++;
+                // Deliberately NOT the Wi-Fi prompt. This branch is reached when the server
+                // answered badly, which it can do perfectly well over healthy Wi-Fi; sending the
+                // user to reconnect had them rebuild a working network connection for nothing.
+                errorAction.setText(getString(R.string.tap_anywhere_to_retry));
                 break;
             case NO_INTERNET:
                 errorMessage.setText(getString(R.string.no_internet_text));
@@ -1612,6 +1655,7 @@ R.color.purple_theme_tile_color_tertiary), PorterDuff.Mode.SRC_IN);
                 break;
             case UNKNOWN_ERROR:
                 errorMessage.setText(getString(R.string.unknown_error));
+                errorAction.setText(getString(R.string.tap_anywhere_to_retry));
                 break;
         }
     }

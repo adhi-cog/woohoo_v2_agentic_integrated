@@ -17,6 +17,7 @@ import com.sb.woohoo.custom.LoggerWrapper;
 import com.sb.woohoo.data.network.WooHooApiCall;
 import com.sb.woohoo.data.prefs.SharedPrefsHelper;
 import com.sb.woohoo.data.prefs.SharedPrefsKey;
+import com.sb.woohoo.di.SessionExpiryNotifier;
 import com.sb.woohoo.ui.base.BaseRepository;
 import com.sb.woohoo.ui.main.fragments.devices.LightConstants;
 import com.sb.woohoo.ui.main.fragments.devices.LightControl;
@@ -897,12 +898,42 @@ MainRepository extends BaseRepository<MainPresenter> implements LightControl.Lig
                             public void onError(Throwable e) {
                                 if (e instanceof UnknownHostException) {
                                     getActions().onNoInternet(e.getMessage());
+                                } else if (isAuthFailure(e)) {
+                                    getActions().onAuthenticationExpired(authFailureReason(e));
                                 } else {
                                     getActions().onServerError(e.getMessage());
                                 }
                             }
                         })
         );
+    }
+
+    /**
+     * True when this failure is the server refusing our credentials rather than anything to do
+     * with the network or the hub.
+     *
+     * <p>Two signals, because they appear at different moments. A 401 reaching here means
+     * TokenAuthenticator declined to retry - it had nothing left that would work. The latched
+     * flag covers the case where some other call hit that wall first: the session is already
+     * known to be dead, so this failure is a consequence of the same thing, and showing a sync
+     * error for it would send the user chasing a problem that is not there.
+     */
+    private boolean isAuthFailure(Throwable e) {
+        return httpCode(e) == 401 || SessionExpiryNotifier.isExpired();
+    }
+
+    private String authFailureReason(Throwable e) {
+        String latched = SessionExpiryNotifier.expiryReason();
+        if (latched != null && !latched.isEmpty()) {
+            return latched;
+        }
+        return httpCode(e) == 401
+                ? "Server rejected the session token (HTTP 401)"
+                : String.valueOf(e.getMessage());
+    }
+
+    private int httpCode(Throwable e) {
+        return e instanceof HttpException ? ((HttpException) e).code() : -1;
     }
 
     public void makeAPICall(Light light) {

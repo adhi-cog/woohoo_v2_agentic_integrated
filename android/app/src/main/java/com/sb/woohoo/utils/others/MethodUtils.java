@@ -82,7 +82,19 @@ public class MethodUtils {
         }
     }
 
+    /**
+     * Reports whether a network is usable, treating a missing {@link Context} as "cannot tell, so
+     * assume not" rather than crashing.
+     *
+     * <p>The null check is not hypothetical. This is called from presenters during teardown, when
+     * the Activity reference they hold has already gone, and from the sync error screen - so the
+     * one moment the app most needed to ask about connectivity was the moment it died asking.
+     * Its neighbour showToastMessage has always guarded its context; this never did.
+     */
     public static boolean isNetworkAvailable(Context context) {
+        if (context == null) {
+            return false;
+        }
         ConnectivityManager connectivityManager
                 = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
         NetworkInfo activeNetworkInfo = null;
@@ -93,6 +105,9 @@ public class MethodUtils {
     }
 
     public static Connectivity getNetworkConnectivity(Context context) {
+        if (context == null) {
+            return Connectivity.OFFLINE;
+        }
         ConnectivityManager connectivityManager;
         connectivityManager = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
         NetworkInfo activeNetwork;

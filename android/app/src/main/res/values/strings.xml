@@ -556,6 +556,8 @@
     <string name="poor_internet_connection">Poor Internet Connection</string>
     <string name="server_sync_error">Syncing Error (Code-%d)</string>
     <string name="tap_anywhere_to_retry">Tap anywhere to retry...</string>
+    <string name="session_expired">Session expired</string>
+    <string name="tap_to_sign_in">Please tap to sign in again</string>
     <string name="rename">Rename</string>
     <string name="delete_light">DELETE LIGHT</string>
     <string name="enter_light_name_here">Enter light name here</string>

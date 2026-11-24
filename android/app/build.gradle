@@ -160,6 +160,11 @@ android {
     }
 
     testOptions {
+        // Without this, every android.* call in a unit test throws RuntimeException("Stub!")
+        // from the stub android.jar - including android.util.Log inside LoggerWrapper, which
+        // logs before its own try block. That made any class that merely logs untestable on
+        // the JVM, which is most of them.
+        unitTests.returnDefaultValues = true
         unitTests.all {
             // Gradle does not forward -D to the test JVM, so without this the gateway
             // contract test can only ever reach its localhost default. With it:

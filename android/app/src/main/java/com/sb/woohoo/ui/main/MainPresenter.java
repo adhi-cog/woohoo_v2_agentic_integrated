@@ -273,8 +273,15 @@ public class MainPresenter
     }
 
     public void onServerError(String msg) {
-        printLog(msg);
+        // String.valueOf, because Throwable.getMessage() is frequently null and printLog is
+        // declared @NonNull - the log call meant to explain the failure could itself fail.
+        printLog(String.valueOf(msg));
         mView.onServerError(msg);
+    }
+
+    public void onAuthenticationExpired(String reason) {
+        printLog(String.valueOf(reason));
+        mView.onAuthenticationExpired(reason);
     }
 
     public void onNoInternet(String message) {
