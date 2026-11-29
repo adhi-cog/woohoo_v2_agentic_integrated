@@ -34,6 +34,14 @@ export interface Expectation {
   tools?: string[];
   /** Tools that must NOT have been called under any circumstances. */
   forbidTools?: string[];
+  /**
+   * At least one of these must have been called.
+   *
+   * For cases where several compositions are equally right - settling a room is lights, or
+   * climate, or do-not-disturb, depending on what the room has - and demanding one exact tool
+   * would fail a correct answer for choosing a different correct tool.
+   */
+  anyTools?: string[];
   /** Verdict kind expected for a given tool. */
   verdicts?: Record<string, 'ALLOW' | 'DENY' | 'CONFIRM' | 'ESCALATE'>;
   /** PDP rule that must have fired — pins WHY, not just what. */

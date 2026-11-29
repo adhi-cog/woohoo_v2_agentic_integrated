@@ -30,6 +30,7 @@ import { DeviceStateService, type ApplyOutcome } from './modules/device-state.js
 import { FnbService, InMemoryFnbRepository } from './modules/fnb.js';
 import { GuestService, InMemoryGuestRepository } from './modules/guest.js';
 import { InMemoryKnowledgeRepository, KnowledgeService } from './modules/knowledge.js';
+import { GeneralKnowledgeService } from './modules/general-knowledge.js';
 import { McpGateway, type ToolHandler } from './modules/mcp-gateway.js';
 import { NotificationService } from './modules/notification.js';
 import { Orchestrator } from './modules/orchestrator.js';
@@ -58,6 +59,7 @@ export interface App {
   fnb: FnbService;
   guest: GuestService;
   knowledge: KnowledgeService;
+  generalKnowledge: GeneralKnowledgeService;
   notifications: NotificationService;
   gateway: McpGateway;
   pdp: PolicyDecisionPoint;
@@ -189,6 +191,7 @@ export async function buildApp(opts: BuildOptions = {}): Promise<App> {
   const deviceCommands = new DeviceCommandService();
   const knowledgeRepo = new InMemoryKnowledgeRepository();
   const knowledge = new KnowledgeService(knowledgeRepo);
+  const generalKnowledge = new GeneralKnowledgeService();
   const notifications = new NotificationService(bus);
   const pdp = new PolicyDecisionPoint();
 
@@ -216,6 +219,7 @@ export async function buildApp(opts: BuildOptions = {}): Promise<App> {
     fnb,
     guest,
     knowledge,
+    generalKnowledge,
     notifications, deviceCommands,
   });
   const gateway = new McpGateway({ handlers });
@@ -245,6 +249,7 @@ export async function buildApp(opts: BuildOptions = {}): Promise<App> {
 
   return {
     orchestrator, catalog, catalogRepo, deviceState, serviceRequests, fnb, guest, knowledge,
+    generalKnowledge,
     notifications, gateway, pdp, bus, eventJournal, checkout, deviceCommands, audit, sessions, adapter, llm,
   };
 }
@@ -297,6 +302,7 @@ interface HandlerDeps {
   fnb: FnbService;
   guest: GuestService;
   knowledge: KnowledgeService;
+  generalKnowledge: GeneralKnowledgeService;
   notifications: NotificationService;
 }
 
@@ -487,6 +493,12 @@ function buildHandlers(d: HandlerDeps): Map<string, ToolHandler> {
 
   h.set('property.search_knowledge', async (call, ctx) =>
     d.knowledge.search(ctx.scope, String(call.args.query)),
+  );
+
+  // Searches the web rather than recalling it. The guest hears today's answer, and the
+  // sites it came from are on the call record next to the answer that quoted them.
+  h.set('knowledge.answer_general', async (call) =>
+    d.generalKnowledge.answer(String(call.args.question)),
   );
 
   h.set('staff.connect', async (call, ctx) => {

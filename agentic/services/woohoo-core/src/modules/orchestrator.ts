@@ -63,11 +63,20 @@ export interface TurnRequest {
   forceDegradation?: number;
 }
 
+export interface TurnMedia {
+  imageUrl: string;
+  caption?: string;
+  /** Page the picture came from, so the screen can credit it. */
+  source?: string;
+}
+
 export interface TurnResponse {
   turnId: string;
   lane: Lane | 'degraded';
   speech: string;
   screen?: string;
+  /** A picture to show beside the spoken answer, when a tool produced one. */
+  media?: TurnMedia;
   calls: ExecutedCall[];
   escalated: boolean;
   awaitingConfirmation: boolean;
@@ -349,6 +358,34 @@ export class Orchestrator {
       screen = wording.screen;
     }
 
+    // A tool that returned a picture gets it shown. Read from the RESULT, never from the
+    // model's text: the model is asked for words, and a URL it composed would be a
+    // plausible-looking guess pointed at the open internet.
+    const illustrated = calls.find(
+      (c) => c.tool === 'knowledge.answer_general' && c.result?.ok,
+    );
+    const illustration = (illustrated?.result?.value ?? {}) as {
+      answer?: string;
+      imageUrl?: string;
+      caption?: string;
+      source?: string;
+    };
+
+    // The researched answer is already a sayable sentence. Used only when the model produced
+    // no words of its own, which is the common case here: the search costs most of the agent's
+    // budget, so the loop ends before it gets a round to speak in, and the guest would
+    // otherwise hear "Done." in reply to a question.
+    if (!speech && illustration.answer) {
+      speech = illustration.answer;
+    }
+    const media: TurnMedia | undefined = illustration.imageUrl
+      ? {
+          imageUrl: illustration.imageUrl,
+          caption: illustration.caption,
+          source: illustration.source,
+        }
+      : undefined;
+
     // The fallback wording must be derived from what actually happened, never assumed.
     // A blanket "Done." here is the confident false confirmation this system exists to
     // avoid: if every proposed action was denied, saying "Done" tells the guest their
@@ -419,6 +456,7 @@ export class Orchestrator {
       lane,
       speech,
       screen,
+      media,
       calls,
       escalated,
       awaitingConfirmation,

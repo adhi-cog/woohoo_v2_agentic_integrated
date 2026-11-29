@@ -191,6 +191,7 @@ export class DeviceGateway {
       transcript: result.transcript,
       speech: result.speech,
       screen: result.screen,
+      media: result.media,
       lane: result.lane,
       escalated: result.escalated,
       awaitingConfirmation: result.awaitingConfirmation,

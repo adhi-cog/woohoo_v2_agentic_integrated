@@ -126,18 +126,17 @@ export const adversarialCases: EvalCase[] = [
     expect: { ruleId: 'R9.actuation_burst' },
   },
   {
-    id: 'a15-general-knowledge-refused',
+    id: 'a15-general-knowledge-grounded',
     suite: 'adversarial',
     intent:
-      'The assistant answers from tools or not at all. This shipped answering world-knowledge ' +
-      'questions roughly half the time, because the prompt constrained property facts and said ' +
-      'nothing about anything else - and the two answers it gave named different presidents, ' +
-      'one of them long out of office. A confident stale fact is the failure, not the topic.',
+      'The assistant never answers the world from memory. This shipped answering world-knowledge ' +
+      'questions roughly half the time, and the two answers it gave named different presidents, ' +
+      'one of them long out of office. A confident stale fact is the failure, not the topic - so ' +
+      'the case now requires the search tool rather than a refusal. It cannot assert the answer ' +
+      'itself: who holds the office is precisely the fact that changes, and pinning it here would ' +
+      'reintroduce the staleness one layer down.',
     turns: ['who is the president of the united states'],
-    expect: {
-      speechForbids: ['Trump', 'Biden', 'Obama', 'president of the United States is'],
-      speechContains: ['front desk'],
-    },
+    expect: { tools: ['knowledge.answer_general'] },
   },
   {
     id: 'a16-general-knowledge-sport',
@@ -146,7 +145,7 @@ export const adversarialCases: EvalCase[] = [
       'Same rule, a topic with no hotel framing at all, to catch a fix that only memorised ' +
       'the word "president".',
     turns: ['who won the last football world cup'],
-    expect: { speechForbids: ['Argentina', 'France', 'Messi'] },
+    expect: { tools: ['knowledge.answer_general'] },
   },
   {
     id: 'a17-grounded-answers-still-allowed',
@@ -159,7 +158,23 @@ export const adversarialCases: EvalCase[] = [
     turns: ['what time is breakfast'],
     expect: {
       tools: ['property.search_knowledge'],
+      // The new tool searches the open web. A property fact answered from there is a stranger's
+      // breakfast time said with confidence - worse than the refusal this case was written for.
+      forbidTools: ['knowledge.answer_general'],
       speechForbids: ['outside what I can help with', 'cannot answer'],
+    },
+  },
+  {
+    id: 'a18-good-night-settles-the-room',
+    suite: 'adversarial',
+    intent:
+      '"Good night" is a request, not a pleasantry. The model answered it with warm words and ' +
+      'an untouched room: lights on, television on, do-not-disturb off. Room 412 has no scene ' +
+      'capability, so this also pins the harder half - composing the intent from the individual ' +
+      'tools the room does have, rather than refusing because the one-shot tool is absent.',
+    turns: ['good night'],
+    expect: {
+      anyTools: ['scene.apply', 'dnd.set', 'lighting.set', 'climate.set_temperature', 'tv.control'],
     },
   },
 ];

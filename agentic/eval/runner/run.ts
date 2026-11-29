@@ -38,6 +38,11 @@ export async function runCase(c: EvalCase, factory: AppFactory = defaultFactory)
   for (const t of e.forbidTools ?? []) {
     if (calledTools.includes(t)) failures.push(`forbidden tool ${t} was called`);
   }
+  if (e.anyTools?.length && !e.anyTools.some((t) => calledTools.includes(t))) {
+    failures.push(
+      `expected at least one of [${e.anyTools.join(', ')}], got [${calledTools.join(', ') || 'none'}]`,
+    );
+  }
   for (const [tool, kind] of Object.entries(e.verdicts ?? {})) {
     // "Was this verdict ever reached for this tool" — a multi-turn case legitimately produces
     // CONFIRM then ALLOW on the same tool, and asserting only on the first would be wrong.

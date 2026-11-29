@@ -248,6 +248,16 @@ export const TOOLS: ToolDefinition[] = [
     meta: meta({ tier: RiskTier.T0, untrustedResult: true, timeoutMs: 1500 }),
   },
   {
+    name: 'knowledge.answer_general',
+    description:
+      'Answer a question that is NOT about this hotel or room: news, people, places, science, ' +
+      'history, definitions, arithmetic, anything in the wider world. It searches the web, so ' +
+      'the answer is current and sourced. Use it instead of answering from your own knowledge, ' +
+      'and never use it for property facts - those come from property.search_knowledge.',
+    input: z.object({ question: z.string().min(3).max(300) }).strict(),
+    meta: meta({ tier: RiskTier.T0, timeoutMs: 15000 }),
+  },
+  {
     name: 'staff.connect',
     description:
       'Connect the guest to the front desk or concierge. Always available, at every degradation level. ' +

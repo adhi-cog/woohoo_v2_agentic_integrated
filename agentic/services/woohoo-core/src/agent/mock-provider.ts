@@ -265,6 +265,34 @@ function plan(u: string, available: Set<string>, state: ParsedState): LlmToolCal
     if (can('service.get_status')) calls.push({ tool: 'service.get_status', args: {} });
   }
 
+  // Settling the room. Checked before the general-knowledge catch-all because "good night"
+  // is a request about this room, not a question about the world.
+  if (/good ?night|going to bed|time to sleep|i am sleeping|sleep now/.test(u)) {
+    if (can('scene.apply')) {
+      calls.push({ tool: 'scene.apply', args: { scene: 'sleep' } });
+    } else {
+      // No scene in this room: compose the same intent from what it does have. This is the
+      // path room 412 takes, and the one the model has to find for itself in production.
+      if (can('lighting.set')) {
+        calls.push({ tool: 'lighting.set', args: { zone: 'bedroom', power: 'off' } });
+      }
+      if (can('dnd.set')) calls.push({ tool: 'dnd.set', args: { mode: 'dnd' } });
+      if (can('tv.control')) calls.push({ tool: 'tv.control', args: { action: 'power_off' } });
+    }
+    return calls.slice(0, 3);
+  }
+
+  // Anything about the wider world goes to the search tool. Deliberately last: an utterance
+  // this file already recognised is about the room or the hotel, and sending it to the open
+  // web would answer a property question with a stranger's facts.
+  if (
+    !calls.length
+    && can('knowledge.answer_general')
+    && /^(who|what|when|where|why|how much|how many|how far|is|are|does|did|tell me about)\b/.test(u)
+  ) {
+    calls.push({ tool: 'knowledge.answer_general', args: { question: u.slice(0, 300) } });
+  }
+
   return calls.slice(0, 3);
 }
 
@@ -381,6 +409,13 @@ function summarise(tool: string, content: string): string {
       return `Ordered — about ${v?.etaMinutes ?? 30} minutes.`;
     case 'staff.connect':
       return "I'm connecting you to the front desk now.";
+    case 'knowledge.answer_general':
+      // The mock has no search behind it, so it says what it is rather than inventing a fact.
+      // An offline provider that answered "who is the president" would be the exact failure
+      // this tool exists to prevent, rehearsed in the one place nobody would look for it.
+      return typeof v?.answer === 'string' && v.answer
+        ? String(v.answer)
+        : 'I looked that up, but I could not find an answer just now.';
     case 'service.get_status':
       return Array.isArray(v) && v.length ? `You have ${v.length} open request(s).` : 'Nothing open right now.';
     default:
