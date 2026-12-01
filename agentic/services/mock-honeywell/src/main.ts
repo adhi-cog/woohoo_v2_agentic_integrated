@@ -72,6 +72,10 @@ seedRoom('INN-0412', '412', { curtains: 'none', zones: ['bedroom', 'bathroom'] }
 seedRoom('INN-0511', '511', { curtains: 'position', zones: ['bedroom', 'living', 'bathroom'] });
 seedRoom('INN-0512', '512', { curtains: 'binary', zones: ['bedroom', 'living'] });
 seedRoom('INN-0088', '88', { curtains: 'binary', zones: ['bedroom'] });
+// Room 413's hardware. The gateway will accept a vendorRoomId that exists nowhere - there
+// is nothing for it to check against - so a room missing from here provisions cleanly and
+// then fails at the guest's first request, which is the worst place to find out.
+seedRoom('INN-0413', '413', { curtains: 'none', zones: ['bedroom', 'bathroom'] });
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const jitter = () => Math.round(LATENCY_MS * (0.6 + Math.random() * 0.8));

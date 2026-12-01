@@ -115,12 +115,28 @@ export const DEMO_ROOMS = [
   { roomId: 'r_412', roomNumber: '412', roomTypeId: 'rt_deluxe_king', vendorRoomId: 'INN-0412' },
   { roomId: 'r_511', roomNumber: '511', roomTypeId: 'rt_suite', vendorRoomId: 'INN-0511' },
   { roomId: 'r_512', roomNumber: '512', roomTypeId: 'rt_suite', vendorRoomId: 'INN-0512' },
+  // The room a real hub is pointed at while piloting. Seeded rather than provisioned over
+  // the admin API because the catalog is in memory: a provisioned room does not survive the
+  // next deploy, and the symptom - the hub falling back to "I could not reach the assistant"
+  // - looks like a broken deploy rather than an emptied catalog.
+  { roomId: 'r_413', roomNumber: '413', roomTypeId: 'rt_deluxe_king', vendorRoomId: 'INN-0413' },
 ];
+
+/**
+ * The hub bound to room 413, when a deployment has one.
+ *
+ * A device id belongs to a deployment, not to the demo property, so it arrives by
+ * environment. Unset - every local run, every test - this is empty and the seed is
+ * unchanged.
+ */
+const PILOT_HUB_DEVICE = (process.env.WOOHOO_PILOT_HUB_DEVICE ?? '').trim();
 
 export const DEMO_DEVICES = [
   { deviceId: 'd_412a', roomId: 'r_412' },
   { deviceId: 'd_511a', roomId: 'r_511' },
   { deviceId: 'd_512a', roomId: 'r_512' },
+  { deviceId: 'd_413a', roomId: 'r_413' },
+  ...(PILOT_HUB_DEVICE ? [{ deviceId: PILOT_HUB_DEVICE, roomId: 'r_413' }] : []),
 ];
 
 export async function seedDemoProperty(deps: {

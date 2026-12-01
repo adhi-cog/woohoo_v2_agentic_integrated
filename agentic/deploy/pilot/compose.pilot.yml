@@ -31,6 +31,9 @@ services:
       PORT: "8443"
       WOOHOO_ADAPTER: "${WOOHOO_ADAPTER:-honeywell}"
       HONEYWELL_URL: "http://mock-honeywell:8091"
+      # The hub piloting room 413, so it is in the catalog from boot instead of being
+      # re-provisioned by hand after every deploy.
+      WOOHOO_PILOT_HUB_DEVICE: "${WOOHOO_PILOT_HUB_DEVICE:-}"
       WOOHOO_PROPERTY_ID: "${WOOHOO_PROPERTY_ID:-p_blr_whitefield}"
       # Pinned rather than generated, so a restart does not invalidate the provisioning
       # commands in the runbook. Fails the deploy if absent instead of quietly running
