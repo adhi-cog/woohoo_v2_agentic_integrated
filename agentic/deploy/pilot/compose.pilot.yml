@@ -31,6 +31,13 @@ services:
       PORT: "8443"
       WOOHOO_ADAPTER: "${WOOHOO_ADAPTER:-honeywell}"
       HONEYWELL_URL: "http://mock-honeywell:8091"
+      # Only read when WOOHOO_ADAPTER=enterprise. Named here because this file forwards no
+      # env_file: a variable absent from this list does not reach the container at all, so
+      # the adapter would silently fall back to its compiled-in defaults and there would be
+      # no way to point the pilot at anything but production without editing source.
+      WOOHOO_ENTERPRISE_URL: "${WOOHOO_ENTERPRISE_URL:-}"
+      WOOHOO_ENTERPRISE_VENDOR: "${WOOHOO_ENTERPRISE_VENDOR:-}"
+      WOOHOO_ENTERPRISE_TIMEOUT_MS: "${WOOHOO_ENTERPRISE_TIMEOUT_MS:-}"
       # The hub piloting room 413, so it is in the catalog from boot instead of being
       # re-provisioned by hand after every deploy.
       WOOHOO_PILOT_HUB_DEVICE: "${WOOHOO_PILOT_HUB_DEVICE:-}"

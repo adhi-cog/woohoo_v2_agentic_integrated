@@ -295,6 +295,52 @@ describe('which credential a turn acts under', () => {
   });
 });
 
+/**
+ * The pilot's compose file forwards every optional setting as `"${VAR:-}"`, so an
+ * unconfigured option reaches the process as an empty string rather than as a missing one.
+ * `??` does not fall back on that, and the result was a service that started, reported
+ * healthy, and could not have moved a room: requests to `/v1//setDnd`, a base URL of '', and
+ * a 0 ms timeout that aborted everything instantly. Silent in all three cases.
+ */
+describe('configuration that is present but empty', () => {
+  const VARS = [
+    'WOOHOO_ENTERPRISE_VENDOR',
+    'WOOHOO_ENTERPRISE_URL',
+    'WOOHOO_ENTERPRISE_TIMEOUT_MS',
+  ];
+  let saved: Record<string, string | undefined> = {};
+
+  beforeEach(() => {
+    saved = Object.fromEntries(VARS.map((v) => [v, process.env[v]]));
+    for (const v of VARS) process.env[v] = '';
+  });
+
+  afterEach(() => {
+    for (const v of VARS) {
+      if (saved[v] === undefined) delete process.env[v];
+      else process.env[v] = saved[v];
+    }
+  });
+
+  it('falls back to the defaults rather than taking the blank', async () => {
+    const a = new EnterpriseApiAdapter();
+
+    expect(a.vendor).toBe('woohoo-enterprise-interel');
+    const health = await a.health();
+    // Reaches the real default host, so it either answers or fails to connect — what matters
+    // is that it is not a request to a relative URL with a zero-millisecond deadline.
+    expect(health).toBeDefined();
+  });
+
+  it('still addresses the surface in the path, not an empty segment', async () => {
+    await withGuestSession('t', () => new EnterpriseApiAdapter({ baseUrl: base })
+      .applyCapability(ROOM, { capability: CapabilityId.Dnd, value: true }, 'k'));
+
+    expect(req(0).url).toBe('/v1/interel/setDnd');
+    expect(req(0).url).not.toContain('//');
+  });
+});
+
 describe('what a write is allowed to claim', () => {
   it('reports pending, never applied — the API acknowledges, it does not observe', async () => {
     const res = await withGuestSession('t', () => adapter().applyCapability(

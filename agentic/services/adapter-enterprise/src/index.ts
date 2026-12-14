@@ -181,8 +181,8 @@ export class EnterpriseApiAdapter implements AutomationAdapter {
   private readonly seen = new Map<string, CapabilityResult>();
 
   constructor(opts: EnterpriseAdapterOptions = {}) {
-    const surface = opts.vendor ?? ((process.env.WOOHOO_ENTERPRISE_VENDOR ?? 'interel').trim()
-      .toLowerCase() as EnterpriseVendor);
+    const surface = opts.vendor
+      ?? ((env('WOOHOO_ENTERPRISE_VENDOR') ?? 'interel').toLowerCase() as EnterpriseVendor);
 
     if (surface === 'honeywell' && !opts.allowUnguardedHoneywell
       && !/^(1|true|yes)$/i.test(process.env.WOOHOO_ALLOW_UNGUARDED_HONEYWELL ?? '')) {
@@ -194,9 +194,9 @@ export class EnterpriseApiAdapter implements AutomationAdapter {
 
     this.surface = surface;
     this.vendor = 'woohoo-enterprise-' + surface;
-    this.baseUrl = (opts.baseUrl ?? process.env.WOOHOO_ENTERPRISE_URL
+    this.baseUrl = (opts.baseUrl ?? env('WOOHOO_ENTERPRISE_URL')
       ?? 'https://enterprise.heywoohoo.com').replace(/\/+$/, '');
-    this.timeoutMs = opts.timeoutMs ?? Number(process.env.WOOHOO_ENTERPRISE_TIMEOUT_MS ?? 6000);
+    this.timeoutMs = opts.timeoutMs ?? Number(env('WOOHOO_ENTERPRISE_TIMEOUT_MS') ?? 6000);
     this.tokenSource = opts.tokenSource ?? currentGuestSession;
   }
 
@@ -506,6 +506,28 @@ export class EnterpriseApiAdapter implements AutomationAdapter {
  * Hand-rolled rather than `URLSearchParams` only so the key order is the hub's, which makes a
  * captured request from the adapter and one from the hub diff to nothing.
  */
+/**
+ * Read an environment variable, treating blank as absent.
+ *
+ * `??` alone is wrong here, because it only falls back on undefined and a variable can be
+ * *set to nothing*. The pilot's compose file forwards each setting as `"${VAR:-}"`, so every
+ * unconfigured option arrives as an empty string rather than missing — and with `??` that
+ * empty string won:
+ *
+ *   - the vendor surface became '', producing requests to `/v1//setDnd`
+ *   - the base URL became '', making every URL relative to nothing
+ *   - `Number('')` is 0, so `AbortSignal.timeout(0)` aborted every request instantly
+ *
+ * All three were silent: the service started, reported healthy, and could not have moved a
+ * room. An env var that is present but empty means "not configured", everywhere.
+ */
+function env(name: string): string | undefined {
+  const raw = process.env[name];
+  if (raw === undefined) return undefined;
+  const trimmed = raw.trim();
+  return trimmed === '' ? undefined : trimmed;
+}
+
 function formEncode(body: Record<string, unknown>): string {
   return Object.entries(body)
     .filter(([, v]) => v !== undefined && v !== null)
