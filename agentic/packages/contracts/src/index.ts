@@ -1,5 +1,7 @@
 export * from './tiers.js';
 export * from './turn-context.js';
+export * from './guest-session.js';
+export * from './turn-credential.js';
 export * from './capabilities.js';
 export * from './tools.js';
 export * from './hub-tools.js';

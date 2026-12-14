@@ -26,6 +26,8 @@
       "@woohoo/core/*": ["services/woohoo-core/src/*"],
       "@woohoo/adapter-simulator": ["services/adapter-simulator/src/index.ts"],
       "@woohoo/adapter-masterdb": ["services/adapter-masterdb/src/index.ts"],
+      "@woohoo/adapter-enterprise": ["services/adapter-enterprise/src/index.ts"],
+      "@woohoo/adapter-honeywell": ["services/adapter-honeywell/src/index.ts"],
       "@woohoo/edge-gateway": ["services/edge-gateway/src/index.ts"],
       "@woohoo/device-gateway": ["services/device-gateway/src/index.ts"]
     }

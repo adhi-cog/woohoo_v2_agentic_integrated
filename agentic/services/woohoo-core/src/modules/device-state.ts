@@ -1,6 +1,8 @@
 import {
   CapabilityId,
   ToolErrorCode,
+  isUnauthenticated,
+  markAuthFailed,
   toolError,
   type AutomationAdapter,
   type CapabilityOperation,
@@ -39,6 +41,10 @@ export interface RoomStateSnapshot {
   dnd: string;
   freshness: Freshness;
   asOf: string;
+  /** Set when the state is unknown because our credential was refused, not because the
+   * head-end is down. Lets the turn say "I need to reconnect" rather than "the room is
+   * unreachable", and lets the hub know a refresh would fix it. */
+  authFailed?: boolean;
 }
 
 interface ShadowEntry {
@@ -86,6 +92,15 @@ export interface ApplyOutcome {
   status: 'applied' | 'pending' | 'failed';
   observed?: CapabilityState;
   error?: ToolError;
+  /**
+   * The head-end refused our credential.
+   *
+   * Carried separately from `error` because the two have different readers: `error` is written
+   * for the model, which cannot fix a stale token, while this is for the transport, where the
+   * hub can refresh and retry. Folding it into the error text would mean the only layer that
+   * can repair the problem has to parse prose to discover it.
+   */
+  authFailed?: boolean;
 }
 
 export class DeviceStateService {
@@ -142,7 +157,16 @@ export class DeviceStateService {
         this.shadow.set(this.key(room), entry);
         this.breaker(room).recordSuccess();
         return this.snapshotFrom(states, 'fresh', opts, now);
-      } catch {
+      } catch (err) {
+        // A refused credential is not a failing room. Recording it as one would open the
+        // breaker and keep the room degraded through the cooldown even after the hub has
+        // refreshed its token — turning a self-healing error into a real outage.
+        if (isUnauthenticated(err)) {
+          const snapshot = this.snapshotFrom(entry?.states ?? [], 'unknown', opts, now);
+          snapshot.authFailed = true;
+          markAuthFailed();
+          return snapshot;
+        }
         this.breaker(room).recordFailure(now);
         return this.snapshotFrom(entry?.states ?? [], 'unknown', opts, now);
       }
@@ -183,6 +207,23 @@ export class DeviceStateService {
       breaker.recordSuccess();
 
       if (result.status === 'rejected') {
+        // Told apart by `rejection`, not by the message. Reporting a refused credential as
+        // NotAvailable was its own bug: the guest was told their room does not have a feature
+        // it does have, which is a lie they can act on — they stop asking.
+        if (result.rejection === 'unauthenticated' || result.rejection === 'no-credential') {
+          markAuthFailed();
+          return {
+            status: 'failed',
+            authFailed: true,
+            error: toolError(
+              ToolErrorCode.TemporarilyUnreachable,
+              'The connection to the room systems needs to be re-established.',
+              'Tell the guest you cannot reach their room controls at the moment and to try '
+                + 'again shortly. Do not tell them the room lacks this feature.',
+              true,
+            ),
+          };
+        }
         return {
           status: 'failed',
           error: toolError(
@@ -225,6 +266,20 @@ export class DeviceStateService {
       this.invalidate(room);
       return { status: result.status === 'applied' ? 'applied' : 'pending', observed: result.observed };
     } catch (err) {
+      if (isUnauthenticated(err)) {
+        markAuthFailed();
+        return {
+          status: 'failed',
+          authFailed: true,
+          error: toolError(
+            ToolErrorCode.TemporarilyUnreachable,
+            'The connection to the room systems needs to be re-established.',
+            'Tell the guest you cannot reach their room controls at the moment and to try '
+              + 'again shortly.',
+            true,
+          ),
+        };
+      }
       breaker.recordFailure(now);
       const timedOut = err instanceof TimeoutError;
       return {

@@ -87,8 +87,27 @@ export interface CapabilityState {
   available: boolean;
 }
 
+/**
+ * Why an operation was rejected, where the platform has to behave differently about it.
+ *
+ * `message` is for humans and changes freely; this does not. Branching on prose is how a
+ * reworded error silently turns off the logic that depended on it, and the auth case below is
+ * one the circuit breaker and the hub both read.
+ */
+export type CapabilityRejection =
+  /** The head-end refused our credential. Not the room's fault; do not penalise the room. */
+  | 'unauthenticated'
+  /** No credential was available, so nothing was attempted. */
+  | 'no-credential'
+  /** This surface has no such operation. Retrying will never help. */
+  | 'unsupported'
+  /** The head-end answered, but with a failure. */
+  | 'upstream-error';
+
 export interface CapabilityResult {
   status: 'applied' | 'pending' | 'rejected';
   observed?: CapabilityState;
   message?: string;
+  /** Set whenever `status` is `rejected`. Absent on success. */
+  rejection?: CapabilityRejection;
 }

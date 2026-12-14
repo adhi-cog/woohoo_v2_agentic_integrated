@@ -56,3 +56,38 @@ export class PlatformError extends Error {
     this.name = 'PlatformError';
   }
 }
+
+/**
+ * The credential this turn is acting under was refused by the head-end.
+ *
+ * This is deliberately not a transport failure, and the distinction is the whole reason the
+ * class exists. A refused credential looks identical to an unreachable room at the socket —
+ * both are "the call didn't work" — but they need opposite handling:
+ *
+ *  - An unreachable room should trip the circuit breaker. Hammering a dead head-end helps
+ *    nobody, and the breaker is what stops a whole property's turns from hanging.
+ *  - A refused credential must NOT. The room is fine; the token is stale. Tripping the breaker
+ *    means the room stays degraded for the cooldown *after* the hub has already refreshed and
+ *    fixed the problem — a self-inflicted outage on top of a recoverable error.
+ *
+ * It is also the signal the hub acts on: an expired session is the one failure the device can
+ * repair by itself, by refreshing and retrying, but only if it can tell this case apart from
+ * a head-end that is genuinely down.
+ *
+ * Vendor-neutral on purpose. Adapters subclass it rather than core importing their error types,
+ * so nothing above the adapter boundary learns which vendor refused.
+ */
+export class AdapterUnauthenticated extends PlatformError {
+  constructor(message: string) {
+    // From the model's point of view this is "I can't reach the room", and not retryable within
+    // the turn: no amount of rephrasing fixes a stale token, and the repair happens a layer
+    // below. The hub's retry is a new turn, not a tool retry.
+    super(message, ToolErrorCode.TemporarilyUnreachable, false);
+    this.name = 'AdapterUnauthenticated';
+  }
+}
+
+/** True for an auth refusal from any adapter, without naming one. */
+export function isUnauthenticated(err: unknown): err is AdapterUnauthenticated {
+  return err instanceof AdapterUnauthenticated;
+}

@@ -106,9 +106,61 @@ CORS is permissive (`*`) — a browser client cannot call this otherwise.
 
 ## Env
 
-`GEMINI_API_KEY` · `GEMINI_MODEL` · `GEMINI_TIMEOUT` · `WOOHOO_ADAPTER` (`honeywell` or unset
-for the simulator) · `HONEYWELL_URL` · `WOOHOO_ADMIN_TOKEN` (generated + logged if unset) ·
-`WOOHOO_CATALOG_URL` (hand rooms to another DB) · `PORT`. Template in `.env.example`.
+`GEMINI_API_KEY` · `GEMINI_MODEL` · `GEMINI_TIMEOUT` · `WOOHOO_ADMIN_TOKEN` (generated +
+logged if unset) · `WOOHOO_CATALOG_URL` (hand rooms to another DB) · `PORT`.
+Template in `.env.example`.
+
+`WOOHOO_ADAPTER` selects room automation and **defaults to `enterprise`** — the Woohoo
+enterprise API, the only adapter that drives a room a guest is standing in. The others are
+development tools and must be named: `masterdb`, `honeywell`, `simulator`. An unrecognised
+value stops the process rather than falling back, because the old behaviour — unset meant
+simulator — produced a platform that accepted every instruction, reported success and
+changed nothing.
+
+For local console work with no enterprise session to hand, say `WOOHOO_ADAPTER=simulator`
+explicitly. `WOOHOO_ENTERPRISE_URL` · `WOOHOO_ENTERPRISE_VENDOR` (`interel`, default, or
+`honeywell`) · `WOOHOO_ENTERPRISE_TIMEOUT_MS` configure the enterprise adapter.
+
+### Which credential a turn acts under
+
+The guest's own session, forwarded by the hub as `x-guest-session` and carried through the turn
+by `withGuestSession`. That is the only credential, and the absence of a fallback is deliberate.
+
+The enterprise API has no service identity: every endpoint authenticates a *user* session, and
+`domainAuth` resolves the room from that session rather than from anything the caller sends —
+the middleware says so outright, "Never let a request body select a different room or hub". So
+acting as the guest means the platform's reach is exactly the hub's reach, and a bug here can
+only ever touch the room that guest is standing in.
+
+A machine credential was built and then removed. It worked, but it reached every room in the
+estate and had to be *told* which one to act on, so the same bug that would have been confined
+to one stay could instead have reached any room in the property. The forwarded session needs no
+new secret, no rotation, and expires with the stay. The adapter therefore reads no environment
+variable that could widen it, and a test asserts that.
+
+With no session, a device command is **rejected**, never attempted.
+
+### When the credential is refused
+
+A stale session is the only failure in this system the device can repair by itself, so it is
+kept distinguishable from every other failure all the way up:
+
+| Layer | What it does |
+|---|---|
+| Adapter | 401/403 → `rejection: 'unauthenticated'`, or throws `AdapterUnauthenticated` |
+| `DeviceStateService` | **Does not trip the circuit breaker** — the room is fine, the token is stale. Reports `TEMPORARILY_UNREACHABLE`, never `NOT_AVAILABLE` |
+| Turn context | `markAuthFailed()` raises a per-turn flag that survives `settle()` flattening the outcome |
+| Gateway | `POST /v1/turn` answers **200 with `authFailed: true`** — to the caller only, never broadcast on `/v1/events` |
+| Hub | Refreshes via `TokenAuthenticator.refreshSessionToken` and retries the turn **once** |
+
+Two things here are load-bearing and easy to undo by accident. Tripping the breaker on an auth
+failure turns a self-healing error into a sixty-second outage, because the hub refreshes within
+seconds but the breaker stays open for its cooldown. And reporting it as `NOT_AVAILABLE` tells
+the guest their room lacks a feature it has — a lie they act on, by never asking again. Both
+were real, and `credential-refusal.test.ts` pins them.
+
+The gateway cannot refresh on the hub's behalf: refreshing rotates the refresh token, which
+would log the hub out. Only the device can do it.
 
 ## Test console (`/`)
 

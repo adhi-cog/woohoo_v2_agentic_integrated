@@ -124,6 +124,11 @@ then start the gateway pointed at it:
 WOOHOO_ADAPTER=honeywell HONEYWELL_URL=http://localhost:8091 npm run gateway
 ```
 
+`WOOHOO_ADAPTER` has to be named now. It defaults to `enterprise` — the real Woohoo
+enterprise API — so a plain `npm run gateway` with no enterprise session will refuse room
+automation rather than quietly satisfy it from a fake. For console work with no credentials,
+use `WOOHOO_ADAPTER=simulator`.
+
 The **Room API** tab then shows the actual calls: which object was addressed, the
 value requested, and the value the controller reported afterwards.
 

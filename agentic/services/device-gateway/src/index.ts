@@ -12,6 +12,7 @@ import {
   StayCheckoutSchema,
 } from '@woohoo/core';
 import { CONSOLE_HTML } from './console.js';
+import { turnAuthFailed, withGuestSession, withTurnCredential } from '@woohoo/contracts';
 import {
   identityOptionsFromEnv,
   verifyDeviceIdentity,
@@ -123,6 +124,21 @@ export type ServerMessage =
   | { type: 'screen'; text: string }
   | { type: 'error'; code: string; detail: string }
   | { type: 'pong' };
+
+/**
+ * Header the hub forwards its enterprise session token in.
+ *
+ * The enterprise API has no service identity, so the platform acts as the hub that asked.
+ * Absent, room automation is refused for the turn rather than attempted - see
+ * EnterpriseApiAdapter. Never logged, never audited, never broadcast.
+ */
+const GUEST_SESSION_HEADER = 'x-guest-session';
+
+function guestSessionFrom(req: IncomingMessage): string | undefined {
+  const raw = req.headers[GUEST_SESSION_HEADER];
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  return value?.trim() || undefined;
+}
 
 export class DeviceGateway {
   private readonly connections = new Map<WebSocket, Connection>();
@@ -781,15 +797,34 @@ export class DeviceGateway {
           transcript: body.transcript,
         });
 
-        const result = await this.opts.app.orchestrator.handleTurn({
-          deviceId: body.deviceId,
-          transcript: body.transcript,
-          asrConfidence: body.asrConfidence ?? 0.95,
+        // The hub's own enterprise session, forwarded for this turn only.
+        //
+        // A header rather than a body field, deliberately: the body is what `turnPayload`
+        // broadcasts on /v1/events, so a token placed there would be rendered in the test
+        // console and in every observer's browser tab. It never enters the payload from here.
+        let authFailed = false;
+        const result = await withTurnCredential(async () => {
+          const r = await withGuestSession(guestSessionFrom(req), () =>
+            this.opts.app.orchestrator.handleTurn({
+              deviceId: body.deviceId as string,
+              transcript: body.transcript as string,
+              asrConfidence: body.asrConfidence ?? 0.95,
+            }));
+          // Read inside the box: `turnAuthFailed` is ambient, so outside this callback the
+          // store is already gone and the answer would always be false.
+          authFailed = turnAuthFailed();
+          return r;
         });
 
         const payload = this.turnPayload(result, 'http');
         this.broadcast(payload);
-        json(200, payload);
+
+        // Answered to the caller only, never broadcast. The turn still succeeded as a turn —
+        // the guest got a reply — so this is 200 with a flag, not an error status. The hub
+        // reads it to decide whether to refresh its session and retry; the event feed does not
+        // need it, and /v1/events is watched in browsers that have no business knowing which
+        // device's credential is stale.
+        json(200, authFailed ? { ...payload, authFailed: true } : payload);
       } catch (err) {
         // An unknown or revoked device is a client error, not a server fault.
         const message = err instanceof Error ? err.message : String(err);

@@ -8,6 +8,7 @@ import {
   type TurnContext,
 } from '@woohoo/contracts';
 import { PolicyDecisionPoint, type PolicyInputs } from '@woohoo/policy';
+import { EnterpriseApiAdapter } from '@woohoo/adapter-enterprise';
 import { SimulatorAdapter } from '@woohoo/adapter-simulator';
 import { HttpCatalogRepository } from './modules/catalog-http.js';
 import { HoneywellHttpAdapter } from '@woohoo/adapter-honeywell';
@@ -86,15 +87,33 @@ export interface BuildOptions {
 /**
  * Pick the automation adapter from configuration.
  *
- * Defaulting to the simulator keeps the platform runnable with no head-end present; a hotel
- * deployment sets WOOHOO_ADAPTER=honeywell and HONEYWELL_URL.
+ * The enterprise API is the default, because it is the only adapter that drives a room a
+ * guest is actually standing in. Everything else here is a development tool.
+ *
+ * The simulator used to be the default, and that was the wrong shape for a deployed system:
+ * an environment variable left unset produced a platform that accepted every instruction,
+ * reported success, and changed nothing. That failure is invisible from the outside - the
+ * guest hears "I've turned the lights on" - so it has to be impossible to reach by accident.
+ * It is now opt-in by name, and an unrecognised value is refused rather than quietly
+ * substituted, so a typo stops the process instead of serving a guest from a fake.
+ *
+ *   enterprise  the Woohoo enterprise API - real properties (default)
+ *   masterdb    a V1 property driven from its own command catalogue
+ *   honeywell   a head-end directly over HTTP, bypassing the enterprise API
+ *   simulator   in-process fake; tests and a bare `npm run gateway`
  */
 function createAdapter(): AutomationAdapter {
-  const kind = (process.env.WOOHOO_ADAPTER ?? '').trim().toLowerCase();
+  const kind = (process.env.WOOHOO_ADAPTER ?? 'enterprise').trim().toLowerCase();
+  if (kind === 'enterprise') return new EnterpriseApiAdapter();
   if (kind === 'honeywell') return new HoneywellHttpAdapter();
   // Drives a property imported from V1: the command catalogue is the protocol.
   if (kind === 'masterdb') return new MasterDbAdapter();
-  return new SimulatorAdapter({ latencyMs: 60, seed: 42 });
+  if (kind === 'simulator') return new SimulatorAdapter({ latencyMs: 60, seed: 42 });
+  throw new Error(
+    'WOOHOO_ADAPTER="' + kind + '" is not an adapter. Use enterprise, masterdb, honeywell or '
+    + 'simulator. Refusing to start rather than guess: the wrong guess is a room that never '
+    + 'moves while the guest is told it did.',
+  );
 }
 
 /**
